@@ -32,9 +32,43 @@ opt.backspace = "indent,eol,start" -- allow backspace on indent, end of line or 
 -- clipboard
 opt.clipboard:append("unnamedplus") -- use system clipboard as default register
 
+local osc52 = require("vim.ui.clipboard.osc52")
+local function paste_from_unnamed()
+  return { vim.fn.split(vim.fn.getreg(""), "\n"), vim.fn.getregtype("") }
+end
+vim.g.clipboard = {
+  name = "OSC 52",
+  copy = { ["+"] = osc52.copy("+"), ["*"] = osc52.copy("*") },
+  paste = { ["+"] = paste_from_unnamed, ["*"] = paste_from_unnamed },
+}
+
+vim.api.nvim_create_autocmd("TextYankPost", {
+  callback = function()
+    local event = vim.v.event
+    if event.operator ~= "y" then
+      return
+    end
+    local lines = #event.regcontents
+    local summary
+    if event.regtype == "V" then
+      summary = lines == 1 and "1 line" or (lines .. " lines")
+    elseif lines > 1 then
+      summary = lines .. " lines"
+    else
+      summary = #event.regcontents[1] .. " chars: " .. event.regcontents[1]:sub(1, 60)
+    end
+    vim.schedule(function()
+      vim.api.nvim_echo({ { "Copied " .. summary } }, false, {})
+    end)
+  end,
+})
+
 -- split windows
 opt.splitright = true -- split vertical window to the right
 opt.splitbelow = true -- split horizontal window to the bottom
 
 -- turn off swapfile
 opt.swapfile = false
+
+opt.cmdheight = 0
+require("vim._core.ui2").enable({})

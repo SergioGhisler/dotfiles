@@ -2,90 +2,106 @@ return {
   "esmuellert/codediff.nvim",
   dependencies = { "MunifTanjim/nui.nvim" },
   cmd = "CodeDiff",
-  config = function()
-    require("codediff").setup({
-      -- Highlight configuration
-      highlights = {
-        -- Line-level: accepts highlight group names or hex colors (e.g., "#2ea043")
-        line_insert = "DiffAdd",      -- Line-level insertions
-        line_delete = "DiffDelete",   -- Line-level deletions
+  keys = {
+    {
+      "<leader>gg",
+      function()
+        for _, tab in ipairs(vim.api.nvim_list_tabpages()) do
+          for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
+            if vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "codediff-explorer" then
+              vim.api.nvim_set_current_tabpage(tab)
+              return
+            end
+          end
+        end
+        vim.cmd("CodeDiff")
+      end,
+      desc = "Review changes",
+    },
+    {
+      "<leader>gb",
+      function()
+        local base = vim.trim(vim.fn.system({ "git", "rev-parse", "--abbrev-ref", "origin/HEAD" }))
+        if vim.v.shell_error ~= 0 then
+          base = "main"
+        end
+        vim.cmd("CodeDiff " .. base .. "...")
+      end,
+      desc = "Review branch",
+    },
+    {
+      "<leader>gh",
+      function()
+        local file = vim.fn.expand("%:p")
+        local args = vim.fn.filereadable(file) == 1 and { "history", file } or { "history" }
+        vim.cmd({ cmd = "CodeDiff", args = args })
+      end,
+      desc = "File history",
+    },
+    {
+      "<leader>gp",
+      function()
+        vim.ui.input({ prompt = "PR number: " }, function(pr)
+          if pr and pr:match("^%d+$") then
+            vim.cmd("CodeDiff pr " .. pr)
+          end
+        end)
+      end,
+      desc = "Review PR",
+    },
+  },
+  opts = {},
+  init = function()
+    local function review_file_path()
+      if not package.loaded["codediff"] then
+        return nil
+      end
+      local lifecycle = require("codediff.ui.lifecycle")
+      local tab = vim.api.nvim_get_current_tabpage()
+      local session = lifecycle.get_session(tab)
+      if not session then
+        return nil
+      end
+      local buf = vim.api.nvim_get_current_buf()
+      local explorer = lifecycle.get_panel_view(tab)
+      if explorer and explorer.bufnr == buf then
+        local node = explorer.tree and explorer.tree:get_node()
+        local data = node and node.data
+        if data and data.path and data.path ~= "" and data.type ~= "group" and data.type ~= "directory" then
+          return vim.fs.joinpath(data.git_root or explorer.git_root or session.git_root, data.path)
+        end
+      end
+      local original, modified = lifecycle.get_paths(tab)
+      local ref = buf == session.original_bufnr and original or modified
+      ref = (ref and ref.absolute ~= "") and ref or original
+      return ref and ref.absolute ~= "" and ref.absolute or nil
+    end
 
-        -- Character-level: accepts highlight group names or hex colors
-        -- If specified, these override char_brightness calculation
-        char_insert = nil,            -- Character-level insertions (nil = auto-derive)
-        char_delete = nil,            -- Character-level deletions (nil = auto-derive)
+    vim.keymap.set("n", "<C-g>", function()
+      local path = review_file_path()
+      if path then
+        vim.api.nvim_echo({ { vim.fn.fnamemodify(path, ":~") } }, true, {})
+      else
+        vim.cmd("normal! " .. (vim.v.count > 0 and vim.v.count or "") .. "\7")
+      end
+    end, { desc = "Show file path" })
 
-        -- Brightness multiplier (only used when char_insert/char_delete are nil)
-        -- nil = auto-detect based on background (1.4 for dark, 0.92 for light)
-        char_brightness = nil,        -- Auto-adjust based on your colorscheme
+    vim.keymap.set("n", "yp", function()
+      local path = review_file_path() or vim.fn.expand("%:p")
+      if path == "" or not vim.uv.fs_stat(path) then
+        vim.notify("No file path to copy", vim.log.levels.WARN)
+        return
+      end
+      vim.fn.setreg("+", path)
+      vim.fn.setreg('"', path)
+      vim.api.nvim_echo({ { "Copied " .. vim.fn.fnamemodify(path, ":~") } }, false, {})
+    end, { desc = "Copy file path" })
 
-        -- Conflict sign highlights (for merge conflict views)
-        -- Accepts highlight group names or hex colors (e.g., "#f0883e")
-        -- nil = use default fallback chain
-        conflict_sign = nil,          -- Unresolved: DiagnosticSignWarn -> #f0883e
-        conflict_sign_resolved = nil, -- Resolved: Comment -> #6e7681
-        conflict_sign_accepted = nil, -- Accepted: GitSignsAdd -> DiagnosticSignOk -> #3fb950
-        conflict_sign_rejected = nil, -- Rejected: GitSignsDelete -> DiagnosticSignError -> #f85149
-      },
-
-      -- Diff view behavior
-      diff = {
-        disable_inlay_hints = true,         -- Disable inlay hints in diff windows for cleaner view
-        max_computation_time_ms = 5000,     -- Maximum time for diff computation (VSCode default)
-        hide_merge_artifacts = false,       -- Hide merge tool temp files (*.orig, *.BACKUP.*, *.BASE.*, *.LOCAL.*, *.REMOTE.*)
-        original_position = "left",         -- Position of original (old) content: "left" or "right"
-        conflict_ours_position = "right",   -- Position of ours (:2) in conflict view: "left" or "right"
-      },
-
-      -- Explorer panel configuration
-      explorer = {
-        position = "left",  -- "left" or "bottom"
-        width = 40,         -- Width when position is "left" (columns)
-        height = 15,        -- Height when position is "bottom" (lines)
-        indent_markers = true,  -- Show indent markers in tree view (│, ├, └)
-        icons = {
-          folder_closed = "",  -- Nerd Font folder icon (customize as needed)
-          folder_open = "",    -- Nerd Font folder-open icon
-        },
-        view_mode = "list",    -- "list" or "tree"
-        file_filter = {
-          ignore = {},  -- Glob patterns to hide (e.g., {"*.lock", "dist/*"})
-        },
-      },
-
-      -- Keymaps in diff view
-      keymaps = {
-        view = {
-          quit = "q",                    -- Close diff tab
-          toggle_explorer = "<leader>b",  -- Toggle explorer visibility (explorer mode only)
-          next_hunk = "]c",   -- Jump to next change
-          prev_hunk = "[c",   -- Jump to previous change
-          next_file = "]f",   -- Next file in explorer mode
-          prev_file = "[f",   -- Previous file in explorer mode
-          diff_get = "do",    -- Get change from other buffer (like vimdiff)
-          diff_put = "dp",    -- Put change to other buffer (like vimdiff)
-        },
-        explorer = {
-          select = "<CR>",    -- Open diff for selected file
-          hover = "K",        -- Show file diff preview
-          refresh = "R",      -- Refresh git status
-          toggle_view_mode = "i",  -- Toggle between 'list' and 'tree' views
-          toggle_stage = "-", -- Stage/unstage selected file
-          stage_all = "S",    -- Stage all files
-          unstage_all = "U",  -- Unstage all files
-          restore = "X",      -- Discard changes (restore file)
-        },
-        conflict = {
-          accept_incoming = "<leader>ct",  -- Accept incoming (theirs/left) change
-          accept_current = "<leader>co",   -- Accept current (ours/right) change
-          accept_both = "<leader>cb",      -- Accept both changes (incoming first)
-          discard = "<leader>cx",          -- Discard both, keep base
-          next_conflict = "]x",            -- Jump to next conflict
-          prev_conflict = "[x",            -- Jump to previous conflict
-          diffget_incoming = "2do",        -- Get hunk from incoming (left/theirs) buffer
-          diffget_current = "3do",         -- Get hunk from current (right/ours) buffer
-        },
-      },
+    vim.api.nvim_create_autocmd("FileType", {
+      pattern = "codediff-explorer",
+      callback = function(ev)
+        vim.keymap.set("n", "e", "gf", { buffer = ev.buf, remap = true, desc = "Open file" })
+      end,
     })
   end,
 }

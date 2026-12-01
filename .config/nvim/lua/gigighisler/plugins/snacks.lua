@@ -115,11 +115,9 @@ return{
       enabled = true,
       config = {
         os = get_lazygit_os_config(),
-        git ={
-          paging ={
-            pager = "delta --dark --paging=never -s"
-          }
-        }
+        gui = {
+          sidePanelWidth = 0.2,
+        },
       }
     },
     styles = {
@@ -142,7 +140,7 @@ return{
     -- git
     { "<leader>gd", function() Snacks.picker.git_diff() end, desc = "Git Diff (Hunks)" },
     { "<leader>gf", function() Snacks.picker.git_log_file() end, desc = "Git Log File" },
-    { "<leader>gg", function() Snacks.lazygit() end, desc = "Lazygit" },
+    { "<leader>gl", function() Snacks.lazygit() end, desc = "Lazygit" },
     { "<leader>gB", function() Snacks.gitbrowse() end, desc = "Git Browse", mode = { "n", "v" } },
     -- Grep
     { "<leader>sb", function() Snacks.picker.lines() end, desc = "Buffer Lines" },

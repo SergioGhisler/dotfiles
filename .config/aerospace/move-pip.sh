@@ -1,51 +1,28 @@
-#!/usr/bin/env sh
-# This seems to only work a single pip window at a time for now
+#!/usr/bin/env bash
 
-ws=${1:-$AEROSPACE_FOCUSED_WORKSPACE}
-focused_win_id=$(aerospace focused-window --format '%{window-id}')
+# Workspace switches fire this script concurrently; overlapping runs fight over the same windows.
+if [[ -z $MOVE_PIP_LOCKED ]]; then
+  MOVE_PIP_LOCKED=1 exec lockf -t 10 "${TMPDIR:-/tmp}/aerospace-move-pip.lock" "$0" "$@"
+fi
 
-IFS=$'\n' all_wins=$(aerospace list-windows --all --format '%{window-id}|%{app-name}|%{window-title}|%{monitor-id}|%{workspace}')
-IFS=$'\n' all_ws=$(aerospace list-workspaces --all --format '%{workspace}|%{monitor-id}')
+source "$(dirname "$0")/windows.sh"
 
-# Array of possible window titles
-# pip_titles=("Huddle" "Picture-in-picture" "Picture-in-Picture" "Picture in Picture" "Picture in picture" "about:blank" "GhosttyNotes" "Calendar\|Calendar" "Finder")
+ws=${1:-$(aerospace list-workspaces --focused)}
+target_mon=$(aerospace list-workspaces --all --format '%{workspace}|%{monitor-id}' | awk -F'|' -v ws="$ws" '$1 == ws { print $2; exit }')
 
-pip_titles=("Picture-in-picture" "Picture-in-Picture" "Picture in Picture" "Picture in picture" "about:blank" "GhosttyNotes" "Finder")
-# Function to find matching PIP windows
-find_pip_windows() {
-  local titles=("$@")
-  local result=""
-  for title in "${titles[@]}"; do
-    # Add -i for case-insensitive, and escape the title for safety if needed
-    # local matches=$(printf '%s\n' "$all_wins" | rg -i "$title")
-    local matches=$(printf '%s\n' "$all_wins" | rg -i "$title" | rg -vi 'arc')
-    result="$result"$'\n'"$matches"
-  done
-  echo "$result" | sed '/^\s*$/d' # Remove empty lines
-}
-
-pip_wins=$(find_pip_windows "${pip_titles[@]}")
-target_mon=$(printf '%s\n' "$all_ws" | rg "^$ws" | cut -d'|' -f2 | xargs)
-
-move_win() {
-  local win="$1"
-
-  [[ -n $win ]] || return 0
-
-  local win_mon=$(echo "$win" | cut -d'|' -f4 | xargs)
-  local win_id=$(echo "$win" | cut -d'|' -f1 | xargs)
-  local win_app=$(echo "$win" | cut -d'|' -f2 | xargs)
-  local win_ws=$(echo "$win" | cut -d'|' -f5 | xargs)
-
-  # Skip if the monitor is already the target monitor or if the workspace matches
-  [[ $target_mon != "$win_mon" ]] && return 0
-  [[ $ws == "$win_ws" ]] && return 0
+# PiP windows float above everything; utility windows must be focused to be raised above tiled windows.
+to_raise=()
+while IFS='|' read -r kind win_id win_app win_mon win_ws win_layout _win_title; do
+  [[ $kind == pip || $kind == utility ]] || continue
+  [[ $win_app != Arc ]] || continue
+  [[ $win_mon == "$target_mon" && $win_ws != "$ws" ]] || continue
 
   aerospace move-node-to-workspace --window-id "$win_id" "$ws"
-  aerospace layout floating --window-id "$win_id"
-}
+  [[ $win_layout == floating ]] || aerospace layout floating --window-id "$win_id"
+  [[ $kind == utility ]] && to_raise+=("$win_id")
+done < <(aerospace list-windows --all --format "$window_format" | classify_windows)
 
-# Process each PIP window found
-echo "$pip_wins" | while IFS= read -r win; do
-  move_win "$win"
+for win_id in "${to_raise[@]}"; do
+  [[ $(aerospace list-workspaces --focused) == "$ws" ]] || break
+  aerospace focus --window-id "$win_id"
 done
